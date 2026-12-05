@@ -6,5 +6,13 @@
   "description": "Claude Code mod: a pane listing every folder the session can reach, the start folder and each added folder, with its git branch; adds folders through /add-dir",
   "homepage": "https://github.com/primelogiclabio/claude-session-folders",
   "repository": "https://github.com/primelogiclabio/claude-session-folders",
-  "types": "./types/index.d.ts"
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "showPane": {
+      "type": "boolean",
+      "title": "Show the Session folders pane",
+      "description": "Open the Session folders pane when a session starts. Off: it stays hidden until /folders shows it.",
+      "default": true
+    }
+  }
 }
