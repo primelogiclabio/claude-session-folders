@@ -1,6 +1,8 @@
 import type { On } from 'claude-code'
 import { expect, test } from 'claude-code/testing'
 
+import { rasterCells, sprocketPixels } from '../hooks/sprite'
+
 const PLUGIN = 'session-folders'
 const START = '/work/app'
 
@@ -19,6 +21,9 @@ const PANE = {
 } as const
 
 const RUN = { origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 160 } } as const
+// Today may be in season: the plain pane's tests turn Sprocket off.
+const PLAIN = { options: { season: 'off' } } as const
+const FESTIVE = { options: { season: 'always' } } as const
 const TURN = { answer: '', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as const
 
 type Dir = { path: string; source: string }
@@ -88,7 +93,7 @@ function engine(on: On, w: World) {
   })
 }
 
-test('the pane lists every folder with its git state, on every surface', async ($, on) => {
+test('the pane lists every folder with its git state, on every surface', PLAIN, async ($, on) => {
   const w = world(
     [
       { path: START, source: 'session' },
@@ -140,7 +145,7 @@ test('/folders text prints the branches; hide and show toggle the pane', async (
   expect((await $.command.run({ ...RUN, command: 'folders', args: 'nope' })).text).toContain('Unknown option')
 })
 
-test('git not found shows once, under the list', async ($, on) => {
+test('git not found shows once, under the list', PLAIN, async ($, on) => {
   const w = world([{ path: '/work/lib', source: 'cli' }], { [START]: { show: { reject: GIT_MISSING } }, '/work/lib': { show: { reject: GIT_MISSING } } })
   engine(on, w)
   await $.session.start({ cwd: START, surface: 'terminal', isInteractive: true })
@@ -153,7 +158,7 @@ test('git not found shows once, under the list', async ($, on) => {
   await ui.unmount()
 })
 
-test('the pane redraws when the engine lists another folder', async ($, on) => {
+test('the pane redraws when the engine lists another folder', PLAIN, async ($, on) => {
   // The kit's engine has no `state` noun to raise the engine's own
   // `state.set` with, so /folders, which reads the list again, stands in for
   // it here; the hook on `state.set` is checked in a live session.
@@ -177,7 +182,7 @@ test('the pane redraws when the engine lists another folder', async ($, on) => {
   await ui.unmount()
 })
 
-test('a main-loop turn reads the branches again; a subagent turn does not', async ($, on) => {
+test('a main-loop turn reads the branches again; a subagent turn does not', PLAIN, async ($, on) => {
   const w = world([])
   engine(on, w)
   await $.session.start({ cwd: START, surface: 'terminal', isInteractive: true })
@@ -196,7 +201,7 @@ test('a main-loop turn reads the branches again; a subagent turn does not', asyn
   await ui.unmount()
 })
 
-test('Refresh reads the branches again', async ($, on) => {
+test('Refresh reads the branches again', PLAIN, async ($, on) => {
   const w = world([])
   engine(on, w)
   await $.session.start({ cwd: START, surface: 'desktop', isInteractive: false })
@@ -210,7 +215,7 @@ test('Refresh reads the branches again', async ($, on) => {
   await ui.unmount()
 })
 
-test('a read that a newer one overtook writes nothing', async ($, on) => {
+test('a read that a newer one overtook writes nothing', PLAIN, async ($, on) => {
   const w = world([])
   engine(on, w)
   await $.session.start({ cwd: START, surface: 'terminal', isInteractive: true })
@@ -232,7 +237,7 @@ test('a read that a newer one overtook writes nothing', async ($, on) => {
   await ui.unmount()
 })
 
-test('a host without the folder list says so', async ($, on) => {
+test('a host without the folder list says so', PLAIN, async ($, on) => {
   engine(on, world(undefined))
   await $.session.start({ cwd: START, surface: 'terminal', isInteractive: true })
 
@@ -248,4 +253,82 @@ test('showPane off opens nothing at start', { options: { showPane: false } }, as
   await $.session.start({ cwd: START, surface: 'terminal', isInteractive: true })
 
   expect(w.opened).toEqual([])
+})
+
+test('in season Sprocket minds the pane, and /folders text stays plain', FESTIVE, async ($, on) => {
+  const w = world(
+    [
+      { path: '/work/lib', source: 'cli' },
+      { path: '/work/notes', source: 'command' },
+    ],
+    { '/work/lib': onBranch('dev'), '/work/notes': NO_GIT },
+  )
+  engine(on, w)
+  await $.session.start({ cwd: START, surface: 'terminal', isInteractive: true })
+  const text = (await $.command.run({ ...RUN, command: 'folders', args: 'text' })).text
+  expect(text).toBe('Session folders (3):\n  /work/app  main  (start)\n  /work/lib  dev\n  /work/notes  no git')
+
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface })
+
+    expect(await ui.find({ type: 'Text', text: 'Coal for 1 folder: no git there.' })).toBeDefined()
+    if (surface === 'terminal') {
+      const raster = await ui.find({ type: 'Raster', key: 'sprocket' })
+      expect([raster?.props.columns, raster?.props.rows]).toEqual([18, 10])
+      expect(raster?.props.cells).toBe(rasterCells(sprocketPixels('smug')).cells)
+    } else {
+      const svg = await ui.find({ type: 'Svg' })
+      expect(svg?.props.alt).toBe('Sprocket the reindeer')
+      expect(String(svg?.props.source)).toContain('shape-rendering="crispEdges"')
+    }
+    expect(await ui.find({ type: 'Text', text: '3 folders under the tree' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: '  coal' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: '  dev' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: ' ★ start' })).toBeDefined()
+    expect((await ui.find({ type: 'Button', key: 'refresh' }))?.props.label).toBe('Check it twice')
+    await ui.unmount()
+  }
+})
+
+test('in season his nose finds a lost folder, and his line stands for the notes', FESTIVE, async ($, on) => {
+  const w = world([{ path: '/work/gone', source: 'localSettings' }])
+  engine(on, w)
+  await $.session.start({ cwd: START, surface: 'terminal', isInteractive: true })
+  await $.command.run({ ...RUN, command: 'folders', args: 'text' })
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: 'My nose lit up 1 lost folder: not where it was.' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: '  lost in the snow' })).toBeDefined()
+  expect((await ui.find({ type: 'Raster', key: 'sprocket' }))?.props.cells).toBe(rasterCells(sprocketPixels('lost')).cells)
+  await ui.unmount()
+
+  w.dirs = []
+  await $.command.run({ ...RUN, command: 'folders', args: 'text' })
+  const alone = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await alone.find({ type: 'Text', text: /Just one folder/ })).toBeDefined()
+  expect(await alone.find({ type: 'Text', text: /No added folders/ })).toBeUndefined()
+  await alone.unmount()
+})
+
+test('a narrow pane keeps his line and drops the art', FESTIVE, async ($, on) => {
+  engine(on, world([]))
+  await $.session.start({ cwd: START, surface: 'terminal', isInteractive: true })
+  await $.command.run({ ...RUN, command: 'folders', args: 'text' })
+
+  const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 24 }, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /Just one folder/ })).toBeDefined()
+  expect(await ui.find({ type: 'Raster' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('season off keeps the pane plain', PLAIN, async ($, on) => {
+  engine(on, world([]))
+  await $.session.start({ cwd: START, surface: 'terminal', isInteractive: true })
+  await $.command.run({ ...RUN, command: 'folders', args: 'text' })
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: '1 folder' })).toBeDefined()
+  expect(await ui.find({ type: 'Raster' })).toBeUndefined()
+  expect((await ui.find({ type: 'Button', key: 'refresh' }))?.props.label).toBe('Refresh')
+  await ui.unmount()
 })

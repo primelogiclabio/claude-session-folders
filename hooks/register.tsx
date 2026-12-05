@@ -4,6 +4,21 @@ import type { EngineInterface, Register } from 'claude-code'
 import type { BranchState } from '../types'
 import type { EngineDirectory } from './folders'
 import { branchFromShowCurrent, branchLabel, clipMiddle, formatList, isCommandMissing, mergeFolders, samePath } from './folders'
+import type { SeasonSetting } from './season'
+import {
+  ART_MIN_WIDTH,
+  ART_WIDTH,
+  FESTIVE_REFRESH,
+  FESTIVE_START,
+  SVG_SCALE,
+  festiveHeader,
+  festiveLabel,
+  isFestive,
+  seasonSetting,
+  sprocket,
+} from './season'
+import type { Pixel } from './sprite'
+import { SPRITE_HEIGHT, SPRITE_WIDTH, rasterCells, sprocketPixels, svgOf } from './sprite'
 
 const PANE = 'session-folders'
 const TITLE = 'Session folders'
@@ -16,6 +31,8 @@ const HELP = [
   '/folders hide     hide it',
   '/folders text     print the list here, with branches',
   'Folders are added with /add-dir <path>. Branches are read again after each turn.',
+  'From 1 December to 6 January Sprocket the reindeer minds the pane: coal is no git, lost in the snow is missing,',
+  'snowed in is no answer, off the sleigh is detached. Seasonal character in /config: auto, off or always.',
 ].join('\n')
 
 // Kept in the session's $.state, so a reload of the mod keeps what it drew.
@@ -29,6 +46,7 @@ const refreshedAt = atom({ plugin: 'session-folders', key: 'refreshedAt' } as co
 
 // Module state: a reload runs register and session.start again.
 let isShowPane = true
+let season: SeasonSetting = 'auto'
 let isShown = false
 // Each branch read takes the next number; a read that a later one overtook
 // writes nothing.
@@ -106,6 +124,7 @@ async function openPane($: EngineInterface) {
 
 export const register: Register = (on, options) => {
   isShowPane = options.showPane !== false
+  season = seasonSetting(options.season)
 
   on('session.start', async ($, e, next) => {
     // $.session.cwd() follows the shell's cd, and a reload raises
@@ -175,20 +194,64 @@ export const register: Register = (on, options) => {
   }))
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Text, Button } = $.ui.resolve(e)
+    const elements = $.ui.resolve(e)
+    const { Box, Text, Button } = elements
     const rows = await read($, folders)
     const isListHidden = await read($, listHidden)
     const isGitMissing = await read($, gitMissing)
     const width = Math.max(20, e.props.bodyColumns)
-    const mark = ' start'
+    // Checked at each draw, so the season starts and ends by itself.
+    const isFestivePane = isFestive(season, new Date())
+    const mark = isFestivePane ? FESTIVE_START : ' start'
+    const mood = isFestivePane ? sprocket(rows, { isGitMissing, isListHidden }) : undefined
+
+    // Sprocket himself: half-block cells in the terminal, an SVG elsewhere;
+    // a pane too narrow for him, or a surface with neither, keeps his line.
+    // Asked by surface: resolve hands every surface a Raster, a fragment off
+    // the terminal.
+    const drawSprocket = (pixels: Pixel[][]) => {
+      if (e.surface === 'terminal' && 'Raster' in elements) {
+        const { Raster } = elements
+        const { columns, rows: cellRows, cells } = rasterCells(pixels)
+
+        return (
+          <Box width={ART_WIDTH}>
+            <Raster key="sprocket" columns={columns} rows={cellRows} cells={cells} />
+          </Box>
+        )
+      }
+      if (e.surface !== 'terminal' && 'Svg' in elements) {
+        const { Svg } = elements
+
+        return (
+          <Box marginRight={2}>
+            <Svg
+              source={svgOf(pixels, SVG_SCALE)}
+              alt="Sprocket the reindeer"
+              width={SPRITE_WIDTH * SVG_SCALE}
+              height={SPRITE_HEIGHT * SVG_SCALE}
+            />
+          </Box>
+        )
+      }
+
+      return null
+    }
+    const art = mood !== undefined && width >= ART_MIN_WIDTH ? drawSprocket(sprocketPixels(mood.face)) : null
 
     return (
       <Box flexDirection="column" width={width}>
-        <Text bold>
-          {rows.length} {rows.length === 1 ? 'folder' : 'folders'}
-        </Text>
+        {mood !== undefined && (
+          <Box flexDirection="row" marginBottom={1}>
+            {art}
+            <Box width={art === null ? width : width - ART_WIDTH}>
+              <Text>{mood.line}</Text>
+            </Box>
+          </Box>
+        )}
+        <Text bold>{isFestivePane ? festiveHeader(rows.length) : `${rows.length} ${rows.length === 1 ? 'folder' : 'folders'}`}</Text>
         {rows.map(row => {
-          const label = branchLabel(row.branch, isGitMissing)
+          const label = isFestivePane ? festiveLabel(row.branch, isGitMissing) : branchLabel(row.branch, isGitMissing)
           const isPlain = row.branch.kind !== 'branch' && row.branch.kind !== 'detached'
           const room = width - (label === '' ? 0 : label.length + 2) - (row.isStart ? mark.length : 0)
 
@@ -200,8 +263,9 @@ export const register: Register = (on, options) => {
             </Box>
           )
         })}
-        {isGitMissing && <Text dimColor>git not found: branches are not shown.</Text>}
-        {isListHidden ? (
+        {/* In season, Sprocket's line says what these notes do. */}
+        {!isFestivePane && isGitMissing && <Text dimColor>git not found: branches are not shown.</Text>}
+        {isFestivePane ? null : isListHidden ? (
           <Box marginTop={1}>
             <Text dimColor>This host doesn't share the session's added folders.</Text>
           </Box>
@@ -213,7 +277,12 @@ export const register: Register = (on, options) => {
           )
         )}
         <Box marginTop={1}>
-          <Button key="refresh" label="Refresh" hotkey="r" onPress={() => readBranchesLater($)} />
+          <Button
+            key="refresh"
+            label={isFestivePane ? FESTIVE_REFRESH : 'Refresh'}
+            hotkey="r"
+            onPress={() => readBranchesLater($)}
+          />
         </Box>
       </Box>
     )
