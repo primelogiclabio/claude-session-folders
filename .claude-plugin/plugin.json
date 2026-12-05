@@ -13,6 +13,13 @@
       "title": "Show the Session folders pane",
       "description": "Open the Session folders pane when a session starts. Off: it stays hidden until /folders shows it.",
       "default": true
+    },
+    "season": {
+      "type": "string",
+      "title": "Seasonal touches",
+      "description": "auto: festive labels in the pane from 1 December to 6 January; off: a plain pane all year; always: festive all year.",
+      "options": ["auto", "off", "always"],
+      "default": "auto"
     }
   }
 }

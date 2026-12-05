@@ -4,6 +4,8 @@ import type { EngineInterface, Register } from 'claude-code'
 import type { BranchState } from '../types'
 import type { EngineDirectory } from './folders'
 import { branchFromShowCurrent, branchLabel, clipMiddle, formatList, isCommandMissing, mergeFolders, samePath } from './folders'
+import type { SeasonSetting } from './season'
+import { FESTIVE_REFRESH, FESTIVE_START, festiveHeader, festiveLabel, isFestive, seasonSetting } from './season'
 
 const PANE = 'session-folders'
 const TITLE = 'Session folders'
@@ -16,6 +18,8 @@ const HELP = [
   '/folders hide     hide it',
   '/folders text     print the list here, with branches',
   'Folders are added with /add-dir <path>. Branches are read again after each turn.',
+  'From 1 December to 6 January the pane dresses up: coal is no git, lost in the snow is missing,',
+  'snowed in is no answer, off the sleigh is detached. Seasonal touches in /config: auto, off or always.',
 ].join('\n')
 
 // Kept in the session's $.state, so a reload of the mod keeps what it drew.
@@ -29,6 +33,7 @@ const refreshedAt = atom({ plugin: 'session-folders', key: 'refreshedAt' } as co
 
 // Module state: a reload runs register and session.start again.
 let isShowPane = true
+let season: SeasonSetting = 'auto'
 let isShown = false
 // Each branch read takes the next number; a read that a later one overtook
 // writes nothing.
@@ -106,6 +111,7 @@ async function openPane($: EngineInterface) {
 
 export const register: Register = (on, options) => {
   isShowPane = options.showPane !== false
+  season = seasonSetting(options.season)
 
   on('session.start', async ($, e, next) => {
     // $.session.cwd() follows the shell's cd, and a reload raises
@@ -180,15 +186,15 @@ export const register: Register = (on, options) => {
     const isListHidden = await read($, listHidden)
     const isGitMissing = await read($, gitMissing)
     const width = Math.max(20, e.props.bodyColumns)
-    const mark = ' start'
+    // Checked at each draw, so the season starts and ends by itself.
+    const isFestivePane = isFestive(season, new Date())
+    const mark = isFestivePane ? FESTIVE_START : ' start'
 
     return (
       <Box flexDirection="column" width={width}>
-        <Text bold>
-          {rows.length} {rows.length === 1 ? 'folder' : 'folders'}
-        </Text>
+        <Text bold>{isFestivePane ? festiveHeader(rows.length) : `${rows.length} ${rows.length === 1 ? 'folder' : 'folders'}`}</Text>
         {rows.map(row => {
-          const label = branchLabel(row.branch, isGitMissing)
+          const label = isFestivePane ? festiveLabel(row.branch, isGitMissing) : branchLabel(row.branch, isGitMissing)
           const isPlain = row.branch.kind !== 'branch' && row.branch.kind !== 'detached'
           const room = width - (label === '' ? 0 : label.length + 2) - (row.isStart ? mark.length : 0)
 
@@ -213,7 +219,12 @@ export const register: Register = (on, options) => {
           )
         )}
         <Box marginTop={1}>
-          <Button key="refresh" label="Refresh" hotkey="r" onPress={() => readBranchesLater($)} />
+          <Button
+            key="refresh"
+            label={isFestivePane ? FESTIVE_REFRESH : 'Refresh'}
+            hotkey="r"
+            onPress={() => readBranchesLater($)}
+          />
         </Box>
       </Box>
     )
