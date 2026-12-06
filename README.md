@@ -60,7 +60,9 @@ option).
 
 **Add folder** asks which folder to add. It suggests up to three folders
 beside the start folder that are git repos and aren't in the session yet,
-the most recently used first. Any other path goes under **Other**:
+the most recently used first. The question needs at least two choices, so
+in the CLI it suggests none unless at least two are left. Any other path
+goes under **Other**:
 
 - A relative path starts at the start folder, not wherever the shell has
   `cd`'d to.
@@ -75,7 +77,8 @@ does the adding, with its own checks:
 - **Desktop app, Code tab:** the app has no `/add-dir`, so the mod asks the
   app for the folder through the app's own folder access. The app may ask you
   to approve it. The dialog adds **Browse…**, which opens the app's folder
-  picker.
+  picker, so one suggestion is enough there. With none, the picker opens
+  at once.
 - **Where neither is available,** such as a headless `claude -p` run,
   **Add folder** hides.
 
@@ -104,7 +107,7 @@ option turns it off, or on all year.
 | Where | What works |
 | --- | --- |
 | Claude Code CLI | Everything |
-| Desktop app, Code tab | Everything: the pane, branches, **Add folder** through the app's folder access, and **Browse…**. Not in WSL sessions, where plugins aren't available. |
+| Desktop app, Code tab | Everything: the pane, branches, `/folders`, **Add folder** through the app's folder access, and **Browse…**. Not in WSL sessions, where plugins aren't available. |
 | VS Code extension chat panel | Not checked. Mods draw no panes there. |
 | claude.ai web, desktop Chat, Cowork, mobile, cloud sessions | Nothing. Mods run only inside Claude Code ([where mods run](https://code.claude.com/docs/en/plugins/mods/overview#where-mods-run)). |
 
