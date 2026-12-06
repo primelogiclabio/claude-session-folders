@@ -2,6 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { BranchState } from '../types'
+import { colourSetting, headerPaint, labelPaint, startPaint } from './colour'
 import type { AddRoute, EngineDirectory, Suggestion } from './folders'
 import {
   APP_SERVER,
@@ -49,6 +50,7 @@ const HELP = [
   'which may ask you to approve, and Browse… opens its folder picker. Branches are read again after each turn.',
   'From 1 December to 6 January the pane dresses up: coal is no git, lost in the snow is missing,',
   'snowed in is no answer, off the sleigh is detached. Seasonal touches in /config: auto, off or always.',
+  "The pane's colours follow your theme; the colour option in /config turns them off.",
 ].join('\n')
 
 // Kept in the session's $.state, so a reload of the mod keeps what it drew.
@@ -63,6 +65,7 @@ const refreshedAt = atom({ plugin: 'session-folders', key: 'refreshedAt' } as co
 // Module state: a reload runs register and session.start again.
 let isShowPane = true
 let season: SeasonSetting = 'auto'
+let isColour = true
 let isShown = false
 // Each branch read takes the next number; a read that a later one overtook
 // writes nothing.
@@ -295,6 +298,7 @@ async function openPane($: EngineInterface) {
 export const register: Register = (on, options) => {
   isShowPane = options.showPane !== false
   season = seasonSetting(options.season)
+  isColour = colourSetting(options.colour)
 
   on('session.start', async ($, e, next) => {
     isInteractive = e.isInteractive
@@ -413,17 +417,18 @@ export const register: Register = (on, options) => {
 
     return (
       <Box flexDirection="column" width={width}>
-        <Text bold>{isFestivePane ? festiveHeader(rows.length) : `${rows.length} ${rows.length === 1 ? 'folder' : 'folders'}`}</Text>
-        {rows.map(row => {
+        <Text bold {...headerPaint(isFestivePane, isColour)}>
+          {isFestivePane ? festiveHeader(rows.length) : `${rows.length} ${rows.length === 1 ? 'folder' : 'folders'}`}
+        </Text>
+        {rows.map((row, index) => {
           const label = isFestivePane ? festiveLabel(row.branch, isGitMissing) : branchLabel(row.branch, isGitMissing)
-          const isPlain = row.branch.kind !== 'branch' && row.branch.kind !== 'detached'
           const room = width - (label === '' ? 0 : label.length + 2) - (row.isStart ? mark.length : 0)
 
           return (
             <Box key={row.path} flexDirection="row">
               <Text>{clipMiddle(row.path, Math.max(8, room))}</Text>
-              {label !== '' && <Text dimColor={isPlain}>{`  ${label}`}</Text>}
-              {row.isStart && <Text dimColor>{mark}</Text>}
+              {label !== '' && <Text {...labelPaint(row.branch, index, isFestivePane, isColour)}>{`  ${label}`}</Text>}
+              {row.isStart && <Text {...startPaint(isFestivePane, isColour)}>{mark}</Text>}
             </Box>
           )
         })}

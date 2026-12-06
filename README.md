@@ -47,6 +47,12 @@ option).
 | not read yet: a folder just added | `…` |
 | git isn't installed | `git not found`, once, under the list |
 
+The pane takes its colours from your theme, so they suit light and dark: the
+header and the `start` mark in Claude's orange, branch names in the
+suggestion colour, `detached` in the warning colour and `missing` in the
+error colour. `no git`, `?` and `…` stay dim. The words are the same with or
+without colour, and the `colour` option turns it off.
+
 | Command | Does |
 | --- | --- |
 | `/folders` | Shows or hides the pane |
@@ -99,6 +105,9 @@ From 1 December to 6 January the pane dresses up for Christmas:
 | `detached @ 1a2b3c4` | `off the sleigh @ 1a2b3c4` |
 | `…` | `checking it twice…` |
 
+The colours turn red and green: the header green, branch names alternating
+green and red down the list, and the `★ start` star gold.
+
 This is in the pane only: `/folders text` stays a plain list. The `season`
 option turns it off, or on all year.
 
@@ -122,6 +131,7 @@ Set these in `/config`, or with
 | --- | --- | --- |
 | `showPane` | `true` | Open the pane when a session starts. Off: `/folders` shows it. |
 | `season` | `auto` | `auto`: the seasonal touches from 1 December to 6 January. `off`: a plain pane all year. `always`: festive all year. |
+| `colour` | `true` | Colour the pane with your theme's colours. Off: plain text, with the empty states dim. |
 
 ## Install
 
@@ -153,6 +163,7 @@ claude --plugin-dir .
   git's answers, suggestions, path checks, the add route and the text list,
   with no engine calls.
 - `hooks/season.ts` holds the seasonal dates and labels.
+- `hooks/colour.ts` holds which theme colour each part of the pane takes.
 - `hooks/register.tsx` holds the pane, `/folders` and the event hooks.
 - `types/index.d.ts` declares the values the mod keeps in `$.state`.
 
