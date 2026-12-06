@@ -2,7 +2,7 @@
 
 Claude Code mod: a pane listing every folder the session can reach, the start
 folder and each added folder, with its git branch; adds folders through
-`/add-dir`.
+`/add-dir`, or in the desktop app through the app's own folder access.
 
 **Status:** in development, not released yet. Install steps come with 0.1.0.
 

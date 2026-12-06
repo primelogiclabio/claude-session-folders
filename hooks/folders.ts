@@ -208,9 +208,10 @@ export const APP_TOOL = 'request_directory'
 
 /**
  * The route a host offers. /add-dir where the command list has it; else the
- * app's folder access where its server is connected; else /add-dir in a
- * terminal, or where the list couldn't be read, as before; else none (a
- * headless run).
+ * app's folder access where its server is connected or still connecting (a
+ * fresh session may start before it is up; a failed call shows a toast);
+ * else /add-dir in a terminal, or where the list couldn't be read, as before;
+ * else none (a headless run).
  */
 export function pickRoute(
   commands: readonly { name: string }[] | undefined,
@@ -218,7 +219,8 @@ export function pickRoute(
   isInteractive: boolean,
 ): AddRoute {
   if (commands?.some(one => one.name === 'add-dir') === true) return 'add-dir'
-  if (servers?.some(one => one.name === APP_SERVER && one.state === 'connected') === true) return 'app'
+  const isAppUp = (state: string) => state === 'connected' || state === 'pending'
+  if (servers?.some(one => one.name === APP_SERVER && isAppUp(one.state)) === true) return 'app'
   if (isInteractive || commands === undefined) return 'add-dir'
 
   return 'none'

@@ -248,7 +248,9 @@ describe('adding a folder', () => {
 
     expect(pickRoute(addDir, app, false)).toBe('add-dir')
     expect(pickRoute([], app, false)).toBe('app')
-    expect(pickRoute([], [{ name: 'ccd_directory', state: 'pending' }], false)).toBe('none')
+    // A fresh session may start before the app's server is up.
+    expect(pickRoute([], [{ name: 'ccd_directory', state: 'pending' }], false)).toBe('app')
+    expect(pickRoute([], [{ name: 'ccd_directory', state: 'failed' }], false)).toBe('none')
     expect(pickRoute([], undefined, true)).toBe('add-dir')
     expect(pickRoute(undefined, [], false)).toBe('add-dir')
     expect(pickRoute([], [], false)).toBe('none')
