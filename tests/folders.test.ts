@@ -2,6 +2,7 @@ import { describe, expect, test } from 'claude-code/testing'
 
 import {
   addProblem,
+  appProblem,
   branchFromShowCurrent,
   branchLabel,
   cleanTypedPath,
@@ -12,6 +13,7 @@ import {
   joinPath,
   mergeFolders,
   parentOf,
+  pickRoute,
   pickSuggestions,
   resolveTyped,
   samePath,
@@ -231,6 +233,33 @@ describe('adding a folder', () => {
 
     expect(pickSuggestions([{ path: '/work/app', mtimeMs: 2 }, { path: '/work/lib', mtimeMs: 1 }], rows)).toEqual([])
     expect(pickSuggestions([], rows)).toEqual([])
+  })
+
+  test('pickSuggestions offers one where the dialog has another option of its own', () => {
+    const rows = [{ path: '/work/app' }]
+
+    expect(pickSuggestions([{ path: '/work/lib', mtimeMs: 1 }], rows, 3, 1)).toEqual([{ path: '/work/lib', mtimeMs: 1 }])
+    expect(pickSuggestions([], rows, 3, 1)).toEqual([])
+  })
+
+  test('pickRoute: /add-dir where listed, else the app, else /add-dir in a terminal, else none', () => {
+    const addDir = [{ name: 'add-dir' }]
+    const app = [{ name: 'ccd_directory', state: 'connected' }]
+
+    expect(pickRoute(addDir, app, false)).toBe('add-dir')
+    expect(pickRoute([], app, false)).toBe('app')
+    expect(pickRoute([], [{ name: 'ccd_directory', state: 'pending' }], false)).toBe('none')
+    expect(pickRoute([], undefined, true)).toBe('add-dir')
+    expect(pickRoute(undefined, [], false)).toBe('add-dir')
+    expect(pickRoute([], [], false)).toBe('none')
+  })
+
+  test("appProblem gives the app's reason without the engine's prefix", () => {
+    const refused = 'session-folders: $.mcp.call(ccd_directory, request_directory) refused: PreToolUse:mcp__ccd_directory__request_directory hook error: The requested directory could not be resolved.'
+
+    expect(appProblem('F:\\dev\\gone', refused)).toBe("Couldn't add F:\\dev\\gone: The requested directory could not be resolved.")
+    expect(appProblem(undefined, 'No folder was selected.')).toBe("Couldn't add a folder: No folder was selected.")
+    expect(appProblem('/work/lib', ' ')).toBe("Couldn't add /work/lib: the app refused.")
   })
 
   test("addProblem says why a folder can't be added", () => {
