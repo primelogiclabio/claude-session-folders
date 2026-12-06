@@ -118,6 +118,94 @@ export function clipMiddle(path: string, max: number): string {
   return `${path.slice(0, start)}…${path.slice(path.length - end)}`
 }
 
+/** The folder above `path`, or `undefined` at a drive, share or file-system root. */
+export function parentOf(path: string): string | undefined {
+  const shown = displayPath(path)
+  if (isWindows(shown)) {
+    const root = /^[A-Za-z]:\\|^\\\\[^\\]+\\[^\\]+/.exec(shown)?.[0] ?? shown
+    if (shown.length <= root.length || shown === `${root}\\`) return undefined
+    const cut = shown.lastIndexOf('\\')
+
+    return cut < root.length ? root : displayPath(shown.slice(0, cut))
+  }
+  if (shown === '/') return undefined
+  const cut = shown.lastIndexOf('/')
+
+  return cut <= 0 ? '/' : shown.slice(0, cut)
+}
+
+/** `name` inside `dir`, with the dir's own kind of separator. */
+export function joinPath(dir: string, name: string): string {
+  const shown = displayPath(dir)
+  const sep = isWindows(shown) ? '\\' : '/'
+
+  return shown.endsWith(sep) ? `${shown}${name}` : `${shown}${sep}${name}`
+}
+
+/** A typed path without the spaces around it or one pair of surrounding quotes. */
+export function cleanTypedPath(text: string): string {
+  const trimmed = text.trim()
+  const quoted = /^(["'])(.*)\1$/.exec(trimmed)
+
+  return (quoted?.[2] ?? trimmed).trim()
+}
+
+function isAbsolute(path: string): boolean {
+  return path.startsWith('/') || path.startsWith('\\\\') || /^[A-Za-z]:/.test(path)
+}
+
+/**
+ * The folder a typed path names: an absolute path as it is, a relative one
+ * taken from `start`, and a `~` path as typed, for the engine to expand.
+ * `undefined` when nothing was typed.
+ */
+export function resolveTyped(text: string, start: string): string | undefined {
+  const path = cleanTypedPath(text)
+  if (path === '') return undefined
+  if (path.startsWith('~')) return path
+  if (isAbsolute(path)) return displayPath(path)
+  let current = displayPath(start)
+  for (const part of path.split(/[\\/]+/)) {
+    if (part === '' || part === '.') continue
+    current = part === '..' ? (parentOf(current) ?? current) : joinPath(current, part)
+  }
+
+  return current
+}
+
+/** A folder offered in the Add folder dialog, with when its repo last changed. */
+export type Suggestion = { path: string; mtimeMs: number }
+
+/**
+ * The folders the Add folder dialog offers: those not in the list yet, most
+ * recently changed first, at most `max`. None when fewer than two are left,
+ * since the dialog pads fewer than two with Yes and No.
+ */
+export function pickSuggestions(
+  candidates: readonly Suggestion[],
+  rows: readonly Pick<FolderRow, 'path'>[],
+  max = 3,
+): Suggestion[] {
+  const picked = candidates
+    .filter(one => !rows.some(row => samePath(row.path, one.path)))
+    .sort((a, b) => b.mtimeMs - a.mtimeMs || folderName(a.path).localeCompare(folderName(b.path)))
+    .slice(0, max)
+
+  return picked.length < 2 ? [] : picked
+}
+
+/**
+ * Why a folder can't be added, or `undefined` when it can: already in the
+ * list, not found (`kind` undefined), or not a folder.
+ */
+export function addProblem(path: string, kind: string | undefined, rows: readonly Pick<FolderRow, 'path'>[]): string | undefined {
+  if (rows.some(row => samePath(row.path, path))) return `${path} is already in this session.`
+  if (kind === undefined) return `${path} wasn't found.`
+  if (kind !== 'dir') return `${path} isn't a folder.`
+
+  return undefined
+}
+
 /** The list as text, for /folders text and hosts that draw no pane. */
 export function formatList(rows: readonly FolderRow[], isListHidden: boolean, isGitMissing = false): string {
   const lines = [`Session folders (${rows.length}):`]
@@ -127,7 +215,7 @@ export function formatList(rows: readonly FolderRow[], isListHidden: boolean, is
   }
   if (isGitMissing) lines.push('git not found: branches are not shown.')
   if (isListHidden) lines.push("This host doesn't share the session's added folders.")
-  else if (rows.length === 1) lines.push('No added folders: /add-dir <path> adds one.')
+  else if (rows.length === 1) lines.push('No added folders: /folders add <path> adds one.')
 
   return lines.join('\n')
 }
