@@ -59,7 +59,18 @@ type World = {
   filled: string[]
   isBoxMissing?: true
   toasts: string[]
+  // The commands the engine lists (undefined: the list can't be read) and
+  // its MCP servers.
+  commands: string[] | undefined
+  servers: { name: string; scope: string; state: string }[]
+  // The desktop app's request_directory calls, by their arguments, and how it
+  // answers: granted, a failed answer's text, or a refusal.
+  requested: Record<string, unknown>[]
+  app?: { isError: string } | { deny: string }
 }
+
+const APP = { name: 'ccd_directory', scope: 'sdk', state: 'connected' }
+const NO_ADD = "This host can't add folders from the mod: it has neither /add-dir nor the desktop app's folder access."
 
 function world(dirs: Dir[] | undefined, repos: Record<string, Repo> = {}): World {
   return {
@@ -74,7 +85,18 @@ function world(dirs: Dir[] | undefined, repos: Record<string, Repo> = {}): World
     added: [],
     filled: [],
     toasts: [],
+    commands: ['add-dir'],
+    servers: [],
+    requested: [],
   }
+}
+
+// The desktop app: no /add-dir, its own folder access connected.
+function onDesktop(w: World): World {
+  w.commands = []
+  w.servers = [APP]
+
+  return w
 }
 
 // The engine hands fs and process calls absolute paths, a drive letter on
@@ -122,6 +144,21 @@ function engine(on: On, w: World) {
     w.added.push(e.args)
 
     return { text: `Added ${e.args} as a working directory for this session` }
+  })
+  on('command.list', () => {
+    if (w.commands === undefined) return { deny: 'no command list here' }
+
+    return { value: w.commands.map(name => ({ name, description: '', source: 'builtin' as const })) }
+  })
+  on('state.get', { plugin: 'engine', key: 'servers' }, () => ({ value: { value: w.servers, version: 1 } }))
+  on('mcp.call', (_, e) => {
+    if (e.server !== 'ccd_directory' || e.tool !== 'request_directory') return { deny: `no tool ${e.server} ${e.tool}` }
+    w.requested.push(e.args)
+    const app = w.app
+    if (app !== undefined && 'deny' in app) return { deny: app.deny }
+    if (app !== undefined) return { value: { content: [{ type: 'text' as const, text: app.isError }], isError: true } }
+
+    return { value: { content: [{ type: 'text' as const, text: `Folder access granted: ${String(e.args.path ?? 'picked')}` }], isError: false } }
   })
   on('prompt.fill', (_, e) => {
     w.filled.push(e.text)
@@ -505,4 +542,121 @@ test('where a mod cannot run /add-dir, the command goes in the prompt box', PLAI
   await $.command.run({ ...RUN, command: 'folders', args: 'add ../docs' })
   await clock.settle()
   expect(w.toasts).toEqual(['Type /add-dir /work/docs to add it.'])
+})
+
+test('a terminal adds with /add-dir even where the command list leaves it out', PLAIN, async ($, on) => {
+  const w = siblingWorld()
+  w.commands = []
+  engine(on, w)
+  const clock = mock.clock(on)
+  await $.session.start({ cwd: START, surface: 'terminal', isInteractive: true })
+
+  expect((await $.command.run({ ...RUN, command: 'folders', args: 'add ../lib' })).text).toBe('Adding /work/lib with /add-dir.')
+  await clock.settle()
+  expect(w.added).toEqual(['/work/lib'])
+  expect(w.requested).toEqual([])
+})
+
+test('in the desktop app Add folder asks the app, and Browse… opens its picker', PLAIN, async ($, on) => {
+  const w = onDesktop(siblingWorld())
+  engine(on, w)
+  await $.session.start({ cwd: START, surface: 'desktop', isInteractive: false })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+
+  w.answer = 'docs'
+  await ui.press({ key: 'add' })
+  expect(w.asked.at(-1)?.options).toEqual(['lib', 'docs', 'old', 'Browse…'])
+  expect(w.requested).toEqual([{ path: '/work/docs' }])
+
+  w.answer = 'Browse…'
+  await ui.press({ key: 'add' })
+  w.answer = ' "../notes" '
+  await ui.press({ key: 'add' })
+  w.answer = '/work/tools'
+  await ui.press({ key: 'add' })
+
+  expect(w.requested).toEqual([{ path: '/work/docs' }, {}, { path: '/work/notes' }])
+  expect(w.added).toEqual([])
+  expect(w.filled).toEqual([])
+  expect(w.toasts).toEqual(['/work/tools is already in this session.'])
+  await ui.unmount()
+})
+
+test('in the desktop app one sibling repo is offered beside Browse…, and none opens the picker at once', PLAIN, async ($, on) => {
+  const w = onDesktop(world([], { '/work/lib': onBranch('dev') }))
+  w.siblings = ['app', 'lib']
+  w.gitAt = { [START]: 2, '/work/lib': 1 }
+  engine(on, w)
+  await $.session.start({ cwd: START, surface: 'desktop', isInteractive: false })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+
+  w.answer = 'lib'
+  await ui.press({ key: 'add' })
+  expect(w.asked.at(-1)?.options).toEqual(['lib', 'Browse…'])
+  expect(w.requested).toEqual([{ path: '/work/lib' }])
+
+  w.siblings = ['app']
+  await ui.press({ key: 'add' })
+  expect(w.asked).toHaveLength(1)
+  expect(w.requested).toEqual([{ path: '/work/lib' }, {}])
+  await ui.unmount()
+})
+
+test("the app's refusal or failed answer shows in a toast", PLAIN, async ($, on) => {
+  const w = onDesktop(siblingWorld())
+  engine(on, w)
+  await $.session.start({ cwd: START, surface: 'desktop', isInteractive: false })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+
+  w.app = { deny: 'PreToolUse:mcp__ccd_directory__request_directory hook error: The requested directory could not be resolved.' }
+  w.answer = 'docs'
+  await ui.press({ key: 'add' })
+  w.app = { isError: 'No folder was selected.' }
+  w.answer = 'Browse…'
+  await ui.press({ key: 'add' })
+
+  expect(w.toasts).toEqual([
+    "Couldn't add /work/docs: The requested directory could not be resolved.",
+    "Couldn't add a folder: No folder was selected.",
+  ])
+  await ui.unmount()
+})
+
+test('/folders add in the desktop app goes through the app', PLAIN, async ($, on) => {
+  const w = onDesktop(siblingWorld())
+  engine(on, w)
+  const clock = mock.clock(on)
+  await $.session.start({ cwd: START, surface: 'desktop', isInteractive: false })
+
+  expect((await $.command.run({ ...RUN, command: 'folders', args: 'add ../lib' })).text).toBe('Adding /work/lib through the app.')
+  await clock.settle()
+  expect(w.requested).toEqual([{ path: '/work/lib' }])
+  expect(w.added).toEqual([])
+
+  w.answer = 'Browse…'
+  expect((await $.command.run({ ...RUN, command: 'folders', args: 'add' })).text).toContain('Browse…')
+  await clock.settle()
+  expect(w.requested).toEqual([{ path: '/work/lib' }, {}])
+})
+
+test('with neither /add-dir nor the app, Add folder hides and /folders add says why', PLAIN, async ($, on) => {
+  const w = world([])
+  w.commands = []
+  engine(on, w)
+  const clock = mock.clock(on)
+  await $.session.start({ cwd: START, surface: 'desktop', isInteractive: false })
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Button', key: 'add' })).toBeUndefined()
+  expect(await ui.find({ type: 'Button', key: 'refresh' })).toBeDefined()
+  expect((await ui.find({ type: 'Text', text: /No added folders/ }))?.text).toBe('No added folders.')
+  await ui.unmount()
+
+  for (const args of ['add ../lib', 'add']) {
+    expect((await $.command.run({ ...RUN, command: 'folders', args })).text).toBe(NO_ADD)
+  }
+  await clock.settle()
+  expect(w.asked).toEqual([])
+  expect(w.added).toEqual([])
+  expect(w.requested).toEqual([])
 })

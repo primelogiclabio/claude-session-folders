@@ -2,9 +2,12 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { BranchState } from '../types'
-import type { EngineDirectory, Suggestion } from './folders'
+import type { AddRoute, EngineDirectory, Suggestion } from './folders'
 import {
+  APP_SERVER,
+  APP_TOOL,
   addProblem,
+  appProblem,
   branchFromShowCurrent,
   branchLabel,
   clipMiddle,
@@ -14,6 +17,7 @@ import {
   joinPath,
   mergeFolders,
   parentOf,
+  pickRoute,
   pickSuggestions,
   resolveTyped,
   samePath,
@@ -24,9 +28,13 @@ import { FESTIVE_REFRESH, FESTIVE_START, festiveHeader, festiveLabel, isFestive,
 const PANE = 'session-folders'
 const TITLE = 'Session folders'
 const RULES = { plugin: 'engine', key: 'rules' } as const
+const SERVERS = { plugin: 'engine', key: 'servers' } as const
 const GIT_TIMEOUT_MS = 5000
 const ASK = 'Which folder should this session add?'
 const ASK_HEADER = 'Add folder'
+// The desktop app's dialog option that opens its own folder picker.
+const BROWSE = 'Browse…'
+const NO_ADD = "This host can't add folders from the mod: it has neither /add-dir nor the desktop app's folder access."
 // Sibling folders checked for a repo, at most: a bound on the stats.
 const MAX_SIBLINGS = 200
 
@@ -37,7 +45,8 @@ const HELP = [
   '/folders text        print the list here, with branches',
   '/folders add         choose a folder to add: a sibling repo, or any path',
   '/folders add <path>  add that folder; a relative path starts at the start folder',
-  "Adding runs the engine's /add-dir, with its own checks and questions. Branches are read again after each turn.",
+  "Adding runs the engine's /add-dir, with its own checks and questions; in the desktop app it asks the app,",
+  'which may ask you to approve, and Browse… opens its folder picker. Branches are read again after each turn.',
   'From 1 December to 6 January the pane dresses up: coal is no git, lost in the snow is missing,',
   'snowed in is no answer, off the sleigh is detached. Seasonal touches in /config: auto, off or always.',
 ].join('\n')
@@ -58,6 +67,9 @@ let isShown = false
 // Each branch read takes the next number; a read that a later one overtook
 // writes nothing.
 let generation = 0
+let isInteractive = true
+// How Add folder adds here; picked at start and before each add.
+let route: AddRoute = 'add-dir'
 
 // The kept start folder, or the session's folder before the first start kept one.
 async function startPath($: EngineInterface): Promise<string> {
@@ -128,10 +140,29 @@ function readBranchesLater($: EngineInterface): void {
   void readBranches($).catch(() => undefined)
 }
 
+// Picks how Add folder adds here, and redraws the pane when that changes:
+// the button hides where there is no way.
+async function updateRoute($: EngineInterface): Promise<AddRoute> {
+  const commands = await $.command.list().catch(() => undefined)
+  const servers = await $.state.get(SERVERS).then(
+    got => got.value,
+    () => undefined,
+  )
+  const picked = pickRoute(commands, servers, isInteractive)
+  if (picked !== route) {
+    route = picked
+    await Promise.resolve()
+      .then(() => $.ui.invalidate('ui.render'))
+      .catch(() => undefined)
+  }
+
+  return route
+}
+
 // The start folder's sibling repos not in the session, for the dialog. A
 // parent that can't be listed, or a sibling that can't be looked at, offers
-// nothing.
-async function siblingRepos($: EngineInterface): Promise<Suggestion[]> {
+// nothing. `min`: fewer than that left offers none.
+async function siblingRepos($: EngineInterface, min: number): Promise<Suggestion[]> {
   const parent = parentOf(await startPath($))
   if (parent === undefined) return []
   const entries = await $.fs.list(parent).catch(() => [])
@@ -148,6 +179,8 @@ async function siblingRepos($: EngineInterface): Promise<Suggestion[]> {
   return pickSuggestions(
     found.filter(one => one !== undefined),
     await read($, folders),
+    3,
+    min,
   )
 }
 
@@ -173,19 +206,59 @@ function runAddDir($: EngineInterface, path: string): void {
   })
 }
 
-// Add folder: asks which folder, checks it, then runs /add-dir. A dismissed
-// dialog adds nothing.
+// Asks the desktop app to give the session the folder; with no path, the
+// app's folder picker asks which. The app may ask the person to approve. The
+// new row comes in through the state.set hook on `rules`.
+async function addThroughApp($: EngineInterface, path?: string): Promise<void> {
+  try {
+    const answer = await $.mcp.call(APP_SERVER, APP_TOOL, path === undefined ? {} : { path })
+    if (!answer.isError) return
+    const text = answer.content.map(block => (block.type === 'text' ? block.text : '')).join(' ')
+    $.ui.toast(appProblem(path, text))
+  } catch (err) {
+    $.ui.toast(appProblem(path, err instanceof Error ? err.message : String(err)))
+  }
+}
+
+// Adds a checked folder by this host's route.
+function addFolder($: EngineInterface, path: string): void {
+  if (route === 'app') void addThroughApp($, path)
+  else runAddDir($, path)
+}
+
+// Add folder: asks which folder, checks it, then adds it. A dismissed dialog
+// adds nothing. In the desktop app the dialog also offers Browse…, the app's
+// folder picker, which asks at once when there is nothing to suggest.
 async function askAndAdd($: EngineInterface): Promise<void> {
   await updateList($)
-  const suggestions = await siblingRepos($)
+  const how = await updateRoute($)
+  if (how === 'none') {
+    $.ui.toast(NO_ADD)
+
+    return
+  }
+  const isApp = how === 'app'
+  // Browse… keeps one suggestion from being padded with Yes and No.
+  const suggestions = await siblingRepos($, isApp ? 1 : 2)
   const names = suggestions.map(one => folderName(one.path))
+  if (isApp && names.length === 0) {
+    await addThroughApp($)
+
+    return
+  }
+  const options = isApp ? [...names, BROWSE] : names
   const answer = await $.ui
-    .ask(ASK, names.length === 0 ? { header: ASK_HEADER } : { header: ASK_HEADER, options: names })
+    .ask(ASK, options.length === 0 ? { header: ASK_HEADER } : { header: ASK_HEADER, options })
     .catch(() => undefined)
   if (answer === undefined) return
+  if (isApp && answer === BROWSE) {
+    await addThroughApp($)
+
+    return
+  }
   const picked = suggestions.find(one => folderName(one.path) === answer)
   // With nothing to offer, the dialog shows its own Yes and No.
-  if (picked === undefined && names.length === 0 && (answer === 'Yes' || answer === 'No')) {
+  if (picked === undefined && options.length === 0 && (answer === 'Yes' || answer === 'No')) {
     $.ui.toast("Add folder: type the folder's path under Other.")
 
     return
@@ -198,7 +271,7 @@ async function askAndAdd($: EngineInterface): Promise<void> {
 
     return
   }
-  runAddDir($, path)
+  addFolder($, path)
 }
 
 function askAndAddLater($: EngineInterface): void {
@@ -224,6 +297,7 @@ export const register: Register = (on, options) => {
   season = seasonSetting(options.season)
 
   on('session.start', async ($, e, next) => {
+    isInteractive = e.isInteractive
     // $.session.cwd() follows the shell's cd, and a reload raises
     // session.start again: the first start's folder is the one kept.
     if ((await read($, startFolder)) === '') await update($, startFolder, () => e.cwd)
@@ -235,6 +309,7 @@ export const register: Register = (on, options) => {
       description: 'Show or hide the Session folders pane: every folder this session can reach, with its branch',
       argumentHint: '[show|hide|text|add <path>|help]',
     })
+    await updateRoute($)
 
     // Not gated on isInteractive: the desktop app hosts sessions through the
     // SDK, where it is false. With no surface yet the pane waits undrawn.
@@ -248,6 +323,15 @@ export const register: Register = (on, options) => {
     const result = await next(e)
     await updateList($, e.value?.directories ?? null)
     readBranchesLater($)
+
+    return result
+  }).catch(($, e, next) => next(e))
+
+  // The desktop app's server may connect after the session starts, and with
+  // it the way to add a folder.
+  on('state.set', { plugin: 'engine', key: 'servers' }, async ($, e, next) => {
+    const result = await next(e)
+    await updateRoute($)
 
     return result
   }).catch(($, e, next) => next(e))
@@ -273,19 +357,26 @@ export const register: Register = (on, options) => {
     const word = verb.split(/\s+/)[0] ?? ''
 
     if (word === 'add') {
+      const how = await updateRoute($)
+      if (how === 'none') return { text: NO_ADD }
       const typed = args.slice(word.length)
       if (typed.trim() === '') {
         afterCommand($, () => askAndAddLater($))
 
-        return { text: 'Add folder: choose a folder, or type its path under Other.' }
+        return {
+          text:
+            how === 'app'
+              ? "Add folder: choose a folder, Browse… for the app's folder picker, or type its path under Other."
+              : 'Add folder: choose a folder, or type its path under Other.',
+        }
       }
       const path = resolveTyped(typed, await startPath($))
       if (path === undefined) return { text: HELP }
       const problem = await checkAdd($, path)
       if (problem !== undefined) return { text: problem }
-      afterCommand($, () => runAddDir($, path))
+      afterCommand($, () => addFolder($, path))
 
-      return { text: `Adding ${path} with /add-dir.` }
+      return { text: how === 'app' ? `Adding ${path} through the app.` : `Adding ${path} with /add-dir.` }
     }
 
     await updateList($)
@@ -318,6 +409,7 @@ export const register: Register = (on, options) => {
     // Checked at each draw, so the season starts and ends by itself.
     const isFestivePane = isFestive(season, new Date())
     const mark = isFestivePane ? FESTIVE_START : ' start'
+    const canAdd = route !== 'none'
 
     return (
       <Box flexDirection="column" width={width}>
@@ -343,12 +435,12 @@ export const register: Register = (on, options) => {
         ) : (
           rows.length <= 1 && (
             <Box marginTop={1}>
-              <Text dimColor>No added folders: Add folder adds one.</Text>
+              <Text dimColor>{canAdd ? 'No added folders: Add folder adds one.' : 'No added folders.'}</Text>
             </Box>
           )
         )}
         <Box marginTop={1} flexDirection="row" columnGap={2}>
-          <Button key="add" label="Add folder" hotkey="a" onPress={() => askAndAddLater($)} />
+          {canAdd && <Button key="add" label="Add folder" hotkey="a" onPress={() => askAndAddLater($)} />}
           <Button
             key="refresh"
             label={isFestivePane ? FESTIVE_REFRESH : 'Refresh'}

@@ -178,20 +178,64 @@ export type Suggestion = { path: string; mtimeMs: number }
 
 /**
  * The folders the Add folder dialog offers: those not in the list yet, most
- * recently changed first, at most `max`. None when fewer than two are left,
- * since the dialog pads fewer than two with Yes and No.
+ * recently changed first, at most `max`. None when fewer than `min` are left:
+ * the dialog pads fewer than two options with Yes and No, so a dialog with
+ * another option of its own (Browse…) takes one.
  */
 export function pickSuggestions(
   candidates: readonly Suggestion[],
   rows: readonly Pick<FolderRow, 'path'>[],
   max = 3,
+  min = 2,
 ): Suggestion[] {
   const picked = candidates
     .filter(one => !rows.some(row => samePath(row.path, one.path)))
     .sort((a, b) => b.mtimeMs - a.mtimeMs || folderName(a.path).localeCompare(folderName(b.path)))
     .slice(0, max)
 
-  return picked.length < 2 ? [] : picked
+  return picked.length < min ? [] : picked
+}
+
+/**
+ * How Add folder adds: the engine's /add-dir, the desktop app's own folder
+ * access (its `ccd_directory` server), or no way at all.
+ */
+export type AddRoute = 'add-dir' | 'app' | 'none'
+
+/** The desktop app's MCP server that grants a session a folder, and its tool. */
+export const APP_SERVER = 'ccd_directory'
+export const APP_TOOL = 'request_directory'
+
+/**
+ * The route a host offers. /add-dir where the command list has it; else the
+ * app's folder access where its server is connected or still connecting (a
+ * fresh session may start before it is up; a failed call shows a toast);
+ * else /add-dir in a terminal, or where the list couldn't be read, as before;
+ * else none (a headless run).
+ */
+export function pickRoute(
+  commands: readonly { name: string }[] | undefined,
+  servers: readonly { name: string; state: string }[] | undefined,
+  isInteractive: boolean,
+): AddRoute {
+  if (commands?.some(one => one.name === 'add-dir') === true) return 'add-dir'
+  const isAppUp = (state: string) => state === 'connected' || state === 'pending'
+  if (servers?.some(one => one.name === APP_SERVER && isAppUp(one.state)) === true) return 'app'
+  if (isInteractive || commands === undefined) return 'add-dir'
+
+  return 'none'
+}
+
+/**
+ * Why the app didn't add a folder, for a toast: a refusal's reason without
+ * the engine's prefix (`… hook error: <reason>`), or the text of a failed
+ * answer.
+ */
+export function appProblem(path: string | undefined, reason: string): string {
+  const cut = /hook error:\s*(.*)$/s.exec(reason)?.[1] ?? reason
+  const text = cut.trim() === '' ? 'the app refused.' : cut.trim()
+
+  return `Couldn't add ${path ?? 'a folder'}: ${text}`
 }
 
 /**

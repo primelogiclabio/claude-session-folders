@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "license": "MIT",
   "author": { "name": "prime" },
-  "description": "Claude Code mod: a pane listing every folder the session can reach, the start folder and each added folder, with its git branch; adds folders through /add-dir",
+  "description": "Claude Code mod: a pane listing every folder the session can reach, the start folder and each added folder, with its git branch; adds folders through /add-dir, or in the desktop app through the app's own folder access",
   "homepage": "https://github.com/primelogiclabio/claude-session-folders",
   "repository": "https://github.com/primelogiclabio/claude-session-folders",
   "types": "./types/index.d.ts",
