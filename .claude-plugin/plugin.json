@@ -1,6 +1,6 @@
 {
   "name": "session-folders",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "MIT",
   "author": { "name": "prime" },
   "description": "Claude Code mod: a pane listing every folder the session can reach, the start folder and each added folder, with its git branch; adds folders through /add-dir, or in the desktop app through the app's own folder access",
@@ -20,6 +20,12 @@
       "description": "auto: festive labels in the pane from 1 December to 6 January; off: a plain pane all year; always: festive all year.",
       "options": ["auto", "off", "always"],
       "default": "auto"
+    },
+    "colour": {
+      "type": "boolean",
+      "title": "Colour the pane",
+      "description": "Colour branch names, problem states, the start mark and the header with your theme's colours, red and green in season. Off: a plain pane.",
+      "default": true
     }
   }
 }

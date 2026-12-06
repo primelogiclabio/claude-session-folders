@@ -221,6 +221,19 @@ test('the pane lists every folder with its git state, on every surface', PLAIN, 
     expect(await ui.find({ type: 'Text', text: '  ?' })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /git not found/ })).toBeUndefined()
     expect(await ui.find({ type: 'Button', key: 'refresh' })).toBeDefined()
+
+    // Theme colours: the header and start mark orange, a branch name in the
+    // suggestion colour, the problems warning and error, the rest dim.
+    expect((await ui.find({ type: 'Text', text: '5 folders' }))?.props.color).toBe('claude')
+    expect((await ui.find({ type: 'Text', text: ' start' }))?.props.color).toBe('claude')
+    expect((await ui.find({ type: 'Text', text: '  main' }))?.props.color).toBe('suggestion')
+    expect((await ui.find({ type: 'Text', text: '  detached @ 1a2b3c4' }))?.props.color).toBe('warning')
+    expect((await ui.find({ type: 'Text', text: '  missing' }))?.props.color).toBe('error')
+    for (const text of ['  no git', '  ?']) {
+      const found = await ui.find({ type: 'Text', text })
+      expect(found?.props.color).toBeUndefined()
+      expect(found?.props.dimColor).toBe(true)
+    }
     await ui.unmount()
   }
 })
@@ -373,6 +386,41 @@ test('in season the pane dresses up, and /folders text stays plain', FESTIVE, as
     expect(await ui.find({ type: 'Text', text: '  lost in the snow' })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: ' ★ start' })).toBeDefined()
     expect((await ui.find({ type: 'Button', key: 'refresh' }))?.props.label).toBe('Check it twice')
+
+    // Red and green: a green tree, branch names alternating down the list,
+    // a gold star; coal stays dim.
+    expect((await ui.find({ type: 'Text', text: '4 folders under the tree' }))?.props.color).toBe('success')
+    expect((await ui.find({ type: 'Text', text: '  main' }))?.props.color).toBe('success')
+    expect((await ui.find({ type: 'Text', text: '  dev' }))?.props.color).toBe('error')
+    expect((await ui.find({ type: 'Text', text: ' ★ start' }))?.props.color).toBe('warning')
+    expect((await ui.find({ type: 'Text', text: '  lost in the snow' }))?.props.color).toBe('error')
+    expect((await ui.find({ type: 'Text', text: '  coal' }))?.props.dimColor).toBe(true)
+    await ui.unmount()
+  }
+})
+
+test('colour off keeps the pane uncoloured, in season too', { options: { season: 'always', colour: false } }, async ($, on) => {
+  const w = world(
+    [
+      { path: '/work/lib', source: 'cli' },
+      { path: '/work/gone', source: 'localSettings' },
+    ],
+    { '/work/lib': { show: { exitCode: 0, stdout: '\n', stderr: '' }, head: '1a2b3c4' } },
+  )
+  engine(on, w)
+  await $.session.start({ cwd: START, surface: 'terminal', isInteractive: true })
+  await $.command.run({ ...RUN, command: 'folders', args: 'text' })
+
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface })
+
+    expect(await ui.find({ type: 'Text', text: '  main' })).toBeDefined()
+    for (const found of await ui.findAll({ type: 'Text' })) expect(found.props.color).toBeUndefined()
+    // As before colour: the empty states and the start mark dim, the rest plain.
+    expect((await ui.find({ type: 'Text', text: '  lost in the snow' }))?.props.dimColor).toBe(true)
+    expect((await ui.find({ type: 'Text', text: ' ★ start' }))?.props.dimColor).toBe(true)
+    expect((await ui.find({ type: 'Text', text: '  main' }))?.props.dimColor).toBeUndefined()
+    expect((await ui.find({ type: 'Text', text: '  off the sleigh @ 1a2b3c4' }))?.props.dimColor).toBeUndefined()
     await ui.unmount()
   }
 })
