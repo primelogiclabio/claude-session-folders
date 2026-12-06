@@ -23,6 +23,11 @@ export type FolderRow = {
 declare module 'claude-code' {
   interface PluginState {
     'session-folders': {
+      /**
+       * The folder the session started in, kept from the first session.start:
+       * `$.session.cwd()` follows the shell's `cd`, and a reload starts again.
+       */
+      startFolder: string
       folders: Shaped<FolderRow[]>
       /** git couldn't be started. */
       gitMissing: boolean
