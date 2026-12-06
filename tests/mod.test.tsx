@@ -1,5 +1,5 @@
 import type { On } from 'claude-code'
-import { expect, test } from 'claude-code/testing'
+import { expect, mock, test } from 'claude-code/testing'
 
 const PLUGIN = 'session-folders'
 const START = '/work/app'
@@ -43,10 +43,38 @@ type World = {
   gitRuns: number
   // Set, the next git call waits for it, then answers `old`.
   hold?: Promise<void>
+  // The folders `$.fs.list` finds beside the start folder, in /work.
+  siblings: string[]
+  // A folder's `.git` and when it last changed: the folder is a repo.
+  gitAt: Record<string, number>
+  // Paths that are files.
+  files: string[]
+  // What the Add folder dialog was asked, and the answer it gives; none: dismissed.
+  asked: { question: string; header: string; options: string[] }[]
+  answer?: string
+  // /add-dir runs, by their arguments; set, add-dir fails as a mod's call to it.
+  added: string[]
+  isAddDirRefused?: true
+  // Prompt-box fills, and whether the box takes them.
+  filled: string[]
+  isBoxMissing?: true
+  toasts: string[]
 }
 
 function world(dirs: Dir[] | undefined, repos: Record<string, Repo> = {}): World {
-  return { dirs, repos: { [START]: onBranch('main'), ...repos }, opened: [], gitRuns: 0 }
+  return {
+    dirs,
+    repos: { [START]: onBranch('main'), ...repos },
+    opened: [],
+    gitRuns: 0,
+    siblings: [],
+    gitAt: {},
+    files: [],
+    asked: [],
+    added: [],
+    filled: [],
+    toasts: [],
+  }
 }
 
 // The engine hands fs and process calls absolute paths, a drive letter on
@@ -69,9 +97,41 @@ function engine(on: On, w: World) {
   }))
   // A hook's `{ deny }` is the call's error, as the engine's own rejection is.
   on('fs.stat', (_, e) => {
-    if (w.repos[key(e.path)] === undefined) return { deny: `$.fs.stat(${e.path}) failed: ENOENT` }
+    const path = key(e.path)
+    const repo = path.endsWith('/.git') ? w.gitAt[path.slice(0, -'/.git'.length)] : undefined
+    if (repo !== undefined) return { value: { kind: 'dir', size: 0, mtimeMs: repo, isLink: false } }
+    if (w.files.includes(path)) return { value: { kind: 'file', size: 10, mtimeMs: 0, isLink: false } }
+    if (w.repos[path] === undefined) return { deny: `$.fs.stat(${e.path}) failed: ENOENT` }
 
     return { value: { kind: 'dir', size: 0, mtimeMs: 0, isLink: false } }
+  })
+  on('fs.list', (_, e) => {
+    if (key(e.path) !== '/work') return { deny: `$.fs.list(${e.path}) failed: ENOENT` }
+
+    return { value: w.siblings.map(name => ({ name, kind: 'dir' as const, size: 0, mtimeMs: 0, isLink: false })) }
+  })
+  on('tool.call', { tool: 'AskUserQuestion' }, (_, e) => {
+    const asked = e.questions[0]
+    w.asked.push({ question: asked?.question ?? '', header: asked?.header ?? '', options: asked?.options.map(one => one.label) ?? [] })
+    if (w.answer === undefined || asked === undefined) return { deny: 'The user dismissed the question.' }
+
+    return { result: { questions: e.questions, answers: { [asked.question]: w.answer } } }
+  })
+  on('command.run', { command: 'add-dir' }, (_, e) => {
+    if (w.isAddDirRefused) throw new Error('add-dir is not available to plugins')
+    w.added.push(e.args)
+
+    return { text: `Added ${e.args} as a working directory for this session` }
+  })
+  on('prompt.fill', (_, e) => {
+    w.filled.push(e.text)
+
+    return { isFilled: w.isBoxMissing !== true }
+  })
+  on('ui.toast', (_, e) => {
+    w.toasts.push(e.text)
+
+    return { value: undefined }
   })
   on('process.run', async (_, e) => {
     w.gitRuns += 1
@@ -166,7 +226,7 @@ test('the pane redraws when the engine lists another folder', PLAIN, async ($, o
 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect((await ui.find({ type: 'Text', text: /folders?$/ }))?.text).toBe('1 folder')
-  expect(await ui.find({ type: 'Text', text: /add-dir/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /Add folder adds one/ })).toBeDefined()
 
   w.dirs = [
     { path: START, source: 'session' },
@@ -301,4 +361,148 @@ test('season off keeps the pane plain', PLAIN, async ($, on) => {
   expect(await ui.find({ type: 'Text', text: / start$/ })).toBeDefined()
   expect((await ui.find({ type: 'Button', key: 'refresh' }))?.props.label).toBe('Refresh')
   await ui.unmount()
+})
+
+// /work holds the start folder and its siblings: repos with their `.git`
+// times, one plain folder, a hidden one, and one already in the session.
+function siblingWorld(): World {
+  const w = world(
+    [
+      { path: START, source: 'session' },
+      { path: '/work/tools', source: 'command' },
+    ],
+    {
+      '/work/lib': onBranch('dev'),
+      '/work/docs': onBranch('main'),
+      '/work/tools': onBranch('main'),
+      '/work/old': onBranch('main'),
+      '/work/notes': NO_GIT,
+      '/work/.cache': NO_GIT,
+    },
+  )
+  w.siblings = ['app', 'lib', 'docs', 'tools', 'old', 'notes', '.cache']
+  w.gitAt = { [START]: 900, '/work/lib': 800, '/work/tools': 700, '/work/docs': 500, '/work/old': 100, '/work/.cache': 999 }
+  w.files = ['/work/readme.md']
+
+  return w
+}
+
+test('Add folder offers the newest sibling repos and adds the one picked, on every surface', PLAIN, async ($, on) => {
+  const w = siblingWorld()
+  engine(on, w)
+  await $.session.start({ cwd: START, surface: 'terminal', isInteractive: true })
+
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface })
+    w.answer = 'docs'
+    await ui.press({ key: 'add' })
+
+    expect(w.asked.at(-1)).toEqual({ question: 'Which folder should this session add?', header: 'Add folder', options: ['lib', 'docs', 'old'] })
+    expect(w.added.at(-1)).toBe('/work/docs')
+    await ui.unmount()
+  }
+  expect(w.toasts).toEqual([])
+})
+
+test('a path typed under Other is taken from the start folder', PLAIN, async ($, on) => {
+  const w = siblingWorld()
+  engine(on, w)
+  await $.session.start({ cwd: START, surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+
+  w.answer = ' "../notes" '
+  await ui.press({ key: 'add' })
+  expect(w.added).toEqual(['/work/notes'])
+  await ui.unmount()
+})
+
+test('Add folder adds nothing for a missing folder, a file or a listed one, and says why', PLAIN, async ($, on) => {
+  const w = siblingWorld()
+  engine(on, w)
+  await $.session.start({ cwd: START, surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+
+  for (const answer of ['/work/gone', '/work/readme.md', '/work/tools', '.']) {
+    w.answer = answer
+    await ui.press({ key: 'add' })
+  }
+
+  expect(w.added).toEqual([])
+  expect(w.toasts).toEqual([
+    "/work/gone wasn't found.",
+    "/work/readme.md isn't a folder.",
+    '/work/tools is already in this session.',
+    '/work/app is already in this session.',
+  ])
+  await ui.unmount()
+})
+
+test('a dismissed dialog adds nothing', PLAIN, async ($, on) => {
+  const w = siblingWorld()
+  engine(on, w)
+  await $.session.start({ cwd: START, surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+
+  await ui.press({ key: 'add' })
+  expect(w.asked).toHaveLength(1)
+  expect(w.added).toEqual([])
+  expect(w.toasts).toEqual([])
+  await ui.unmount()
+})
+
+test('with fewer than two sibling repos the dialog offers none, and its own Yes adds nothing', PLAIN, async ($, on) => {
+  const w = world([], { '/work/lib': onBranch('dev') })
+  w.siblings = ['app', 'lib']
+  w.gitAt = { [START]: 2, '/work/lib': 1 }
+  engine(on, w)
+  await $.session.start({ cwd: START, surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+
+  w.answer = 'Yes'
+  await ui.press({ key: 'add' })
+  expect(w.asked[0]?.options).not.toContain('lib')
+  expect(w.added).toEqual([])
+  expect(w.toasts).toEqual(["Add folder: type the folder's path under Other."])
+  await ui.unmount()
+})
+
+// /folders leaves /add-dir and the dialog running when it answers: the
+// clock's settle lets them finish.
+test('/folders add <path> adds it, or says why not; bare, it asks', PLAIN, async ($, on) => {
+  const w = siblingWorld()
+  engine(on, w)
+  const clock = mock.clock(on)
+  await $.session.start({ cwd: START, surface: 'terminal', isInteractive: true })
+
+  expect((await $.command.run({ ...RUN, command: 'folders', args: 'add ../lib' })).text).toBe('Adding /work/lib with /add-dir.')
+  await clock.settle()
+  expect(w.added).toEqual(['/work/lib'])
+  expect(w.filled).toEqual([])
+  expect((await $.command.run({ ...RUN, command: 'folders', args: 'ADD "/work/gone"' })).text).toBe("/work/gone wasn't found.")
+  await clock.settle()
+  expect(w.added).toEqual(['/work/lib'])
+
+  w.answer = 'old'
+  await $.command.run({ ...RUN, command: 'folders', args: 'add' })
+  await clock.settle()
+  expect(w.asked).toHaveLength(1)
+  expect(w.added).toEqual(['/work/lib', '/work/old'])
+})
+
+test('where a mod cannot run /add-dir, the command goes in the prompt box', PLAIN, async ($, on) => {
+  const w = siblingWorld()
+  w.isAddDirRefused = true
+  engine(on, w)
+  const clock = mock.clock(on)
+  await $.session.start({ cwd: START, surface: 'terminal', isInteractive: true })
+
+  await $.command.run({ ...RUN, command: 'folders', args: 'add ../lib' })
+  await clock.settle()
+  expect(w.filled).toEqual(['/add-dir /work/lib'])
+  expect(w.toasts).toEqual([])
+
+  w.isBoxMissing = true
+  await $.command.run({ ...RUN, command: 'folders', args: 'add ../docs' })
+  await clock.settle()
+  expect(w.toasts).toEqual(['Type /add-dir /work/docs to add it.'])
 })

@@ -1,13 +1,19 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import {
+  addProblem,
   branchFromShowCurrent,
   branchLabel,
+  cleanTypedPath,
   clipMiddle,
   displayPath,
   formatList,
   isCommandMissing,
+  joinPath,
   mergeFolders,
+  parentOf,
+  pickSuggestions,
+  resolveTyped,
   samePath,
 } from '../hooks/folders'
 
@@ -152,15 +158,87 @@ describe('formatList', () => {
     const rows = mergeFolders('/work/app', [], [{ path: '/work/app', isStart: true, branch: { kind: 'unknown' } }])
 
     expect(formatList(rows, false, true)).toBe(
-      'Session folders (1):\n  /work/app  (start)\ngit not found: branches are not shown.\nNo added folders: /add-dir <path> adds one.',
+      'Session folders (1):\n  /work/app  (start)\ngit not found: branches are not shown.\nNo added folders: /folders add <path> adds one.',
     )
   })
 
   test('says how to add one when nothing is added', () => {
-    expect(formatList(mergeFolders('/work/app', []), false)).toContain('/add-dir <path>')
+    expect(formatList(mergeFolders('/work/app', []), false)).toContain('/folders add <path>')
   })
 
   test('says so when the host hides the list', () => {
     expect(formatList(mergeFolders('/work/app', undefined), true)).toContain("doesn't share")
+  })
+})
+
+describe('adding a folder', () => {
+  test('parentOf steps up one folder and stops at a root', () => {
+    expect(parentOf('/work/app')).toBe('/work')
+    expect(parentOf('/work')).toBe('/')
+    expect(parentOf('/')).toBeUndefined()
+    expect(parentOf('F:\\dev\\app')).toBe('F:\\dev')
+    expect(parentOf('F:/dev/app/')).toBe('F:\\dev')
+    expect(parentOf('F:\\dev')).toBe('F:\\')
+    expect(parentOf('F:\\')).toBeUndefined()
+    expect(parentOf('\\\\server\\share\\dev')).toBe('\\\\server\\share')
+    expect(parentOf('\\\\server\\share')).toBeUndefined()
+  })
+
+  test("joinPath keeps the folder's own separator", () => {
+    expect(joinPath('/work', 'lib')).toBe('/work/lib')
+    expect(joinPath('/', 'work')).toBe('/work')
+    expect(joinPath('F:\\dev', 'lib')).toBe('F:\\dev\\lib')
+    expect(joinPath('F:\\', 'dev')).toBe('F:\\dev')
+  })
+
+  test('cleanTypedPath drops spaces and one pair of quotes', () => {
+    expect(cleanTypedPath('  /work/lib  ')).toBe('/work/lib')
+    expect(cleanTypedPath('"F:\\My Work\\lib"')).toBe('F:\\My Work\\lib')
+    expect(cleanTypedPath("'/work/a b'")).toBe('/work/a b')
+    expect(cleanTypedPath(`"/work/lib'`)).toBe(`"/work/lib'`)
+  })
+
+  test('resolveTyped takes a relative path from the start folder', () => {
+    expect(resolveTyped('../lib', '/work/app')).toBe('/work/lib')
+    expect(resolveTyped('docs', '/work/app')).toBe('/work/app/docs')
+    expect(resolveTyped('..\\..\\notes', 'F:\\dev\\tools\\app')).toBe('F:\\dev\\notes')
+    expect(resolveTyped('./x/../y', '/work/app')).toBe('/work/app/y')
+  })
+
+  test('resolveTyped keeps absolute and ~ paths, and gives nothing for nothing', () => {
+    expect(resolveTyped('/srv/lib/', '/work/app')).toBe('/srv/lib')
+    expect(resolveTyped('E:/data', 'F:\\dev')).toBe('E:\\data')
+    expect(resolveTyped('~/notes', '/work/app')).toBe('~/notes')
+    expect(resolveTyped('  ""  ', '/work/app')).toBeUndefined()
+  })
+
+  test('pickSuggestions offers the newest folders not in the list, at most three', () => {
+    const rows = [{ path: 'F:\\dev\\app' }, { path: 'f:/dev/LIB' }]
+    const candidates = [
+      { path: 'F:\\dev\\app', mtimeMs: 900 },
+      { path: 'F:\\dev\\lib', mtimeMs: 800 },
+      { path: 'F:\\dev\\old', mtimeMs: 100 },
+      { path: 'F:\\dev\\new', mtimeMs: 500 },
+      { path: 'F:\\dev\\mid', mtimeMs: 300 },
+      { path: 'F:\\dev\\also', mtimeMs: 300 },
+    ]
+
+    expect(pickSuggestions(candidates, rows).map(one => one.path)).toEqual(['F:\\dev\\new', 'F:\\dev\\also', 'F:\\dev\\mid'])
+  })
+
+  test('pickSuggestions offers none when fewer than two are left', () => {
+    const rows = [{ path: '/work/app' }]
+
+    expect(pickSuggestions([{ path: '/work/app', mtimeMs: 2 }, { path: '/work/lib', mtimeMs: 1 }], rows)).toEqual([])
+    expect(pickSuggestions([], rows)).toEqual([])
+  })
+
+  test("addProblem says why a folder can't be added", () => {
+    const rows = [{ path: 'F:\\dev\\app' }]
+
+    expect(addProblem('f:/dev/app', 'dir', rows)).toBe('f:/dev/app is already in this session.')
+    expect(addProblem('F:\\dev\\gone', undefined, rows)).toBe("F:\\dev\\gone wasn't found.")
+    expect(addProblem('F:\\dev\\a.txt', 'file', rows)).toBe("F:\\dev\\a.txt isn't a folder.")
+    expect(addProblem('F:\\dev\\lib', 'dir', rows)).toBeUndefined()
   })
 })
