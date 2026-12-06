@@ -9,8 +9,10 @@ export type BranchState =
   | { kind: 'none' }
   /** The folder no longer exists. */
   | { kind: 'missing' }
-  /** git gave no answer in time. */
+  /** git gave no answer in time, or one the pane can't read. */
   | { kind: 'unknown' }
+  /** Not read yet: a folder new to the list. */
+  | { kind: 'reading' }
 
 /** One row of the pane: a folder the session can reach. */
 export type FolderRow = {
